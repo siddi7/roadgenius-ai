@@ -1,0 +1,488 @@
+classdef RoadGeniusAI_App < matlab.apps.AppBase
+
+    % Properties that correspond to app components
+    properties (Access = public)
+        UIFigure                matlab.ui.Figure
+        TabGroup                matlab.ui.container.TabGroup
+        SimulationTab           matlab.ui.container.Tab
+        VisualizationTab        matlab.ui.container.Tab
+        AnalysisTab            matlab.ui.container.Tab
+        
+        % Simulation Panel
+        SimulationPanel        matlab.ui.container.Panel
+        StartSimulationButton  matlab.ui.control.Button
+        PauseSimulationButton  matlab.ui.control.Button
+        StopSimulationButton   matlab.ui.control.Button
+        SimulationSpeedLabel   matlab.ui.control.Label
+        SimulationSpeed        matlab.ui.control.DropDown
+        LocationLabel          matlab.ui.control.Label
+        LocationDropDown       matlab.ui.control.DropDown
+        
+        % Visualization Panel
+        VisualizationPanel     matlab.ui.container.Panel
+        UIAxes                matlab.ui.control.UIAxes
+        View3DButton          matlab.ui.control.Button
+        View2DButton          matlab.ui.control.Button
+        ZoomInButton          matlab.ui.control.Button
+        ZoomOutButton         matlab.ui.control.Button
+        
+        % Analysis Panel
+        AnalysisPanel         matlab.ui.container.Panel
+        PerformanceMetrics    matlab.ui.control.Table
+        GenerateReportButton  matlab.ui.control.Button
+        ExportDataButton      matlab.ui.control.Button
+        
+        % Status Bar
+        StatusBar             matlab.ui.control.Label
+        ProgressBar           matlab.ui.control.LinearGauge
+        
+        % Properties for simulation data
+        Simulator            % Instance of the Python TrafficSimulator
+        IsSimulationRunning  logical = false
+        SimulationTimer      timer
+    end
+
+    % Callbacks that handle component events
+    methods (Access = private)
+
+        % Code that executes after component creation
+        function startupFcn(app)
+            % Initialize the UI components
+            initializeUI(app);
+            
+            % Set up the status bar
+            updateStatus(app, 'Ready');
+            app.ProgressBar.Value = 0;
+            
+            % Initialize the simulation timer
+            app.SimulationTimer = timer(...
+                'ExecutionMode', 'fixedRate', ...
+                'Period', 0.1, ...
+                'TimerFcn', @(src,event) updateSimulation(app));
+        end
+
+        % Button pushed function: StartSimulationButton
+        function StartSimulationButtonPushed(app, event)
+            try
+                % Initialize the simulator if not already done
+                if isempty(app.Simulator) || ~isvalid(app.Simulator)
+                    % Get the selected location
+                    location = app.LocationDropDown.Value;
+                    
+                    % Initialize the Python simulator
+                    updateStatus(app, 'Initializing simulator...');
+                    app.Simulator = py.importlib.import_module('roadgenius.core.simulation.traffic_simulator');
+                    py.importlib.reload(app.Simulator);
+                    app.Simulator = app.Simulator.TrafficSimulator(location);
+                    
+                    % Add some vehicles
+                    updateStatus(app, 'Adding vehicles to simulation...');
+                    app.Simulator._add_random_vehicles(50);
+                end
+                
+                % Enable/disable appropriate buttons
+                app.StartSimulationButton.Enable = 'off';
+                app.PauseSimulationButton.Enable = 'on';
+                app.StopSimulationButton.Enable = 'on';
+                
+                % Start the simulation
+                start(app.SimulationTimer);
+                app.IsSimulationRunning = true;
+                updateStatus(app, 'Simulation running...');
+                
+            catch ME
+                % Display any errors
+                uialert(app.UIFigure, ME.message, 'Simulation Error');
+                updateStatus(app, 'Error in simulation');
+            end
+        end
+
+        % Button pushed function: PauseSimulationButton
+        function PauseSimulationButtonPushed(app, event)
+            if app.IsSimulationRunning
+                % Pause the simulation
+                stop(app.SimulationTimer);
+                app.IsSimulationRunning = false;
+                app.PauseSimulationButton.Text = 'Resume';
+                updateStatus(app, 'Simulation paused');
+            else
+                % Resume the simulation
+                start(app.SimulationTimer);
+                app.IsSimulationRunning = true;
+                app.PauseSimulationButton.Text = 'Pause';
+                updateStatus(app, 'Simulation running...');
+            end
+        end
+
+        % Button pushed function: StopSimulationButton
+        function StopSimulationButtonPushed(app, event)
+            % Stop the simulation
+            stop(app.SimulationTimer);
+            app.IsSimulationRunning = false;
+            
+            % Reset the UI
+            app.StartSimulationButton.Enable = 'on';
+            app.PauseSimulationButton.Enable = 'off';
+            app.StopSimulationButton.Enable = 'off';
+            app.PauseSimulationButton.Text = 'Pause';
+            
+            updateStatus(app, 'Simulation stopped');
+        end
+
+        % Button pushed function: View3DButton
+        function View3DButtonPushed(app, event)
+            % Switch to 3D view
+            view(app.UIAxes, 3);
+            axis(app.UIAxes, 'equal');
+            grid(app.UIAxes, 'on');
+            updateStatus(app, 'Switched to 3D view');
+        end
+
+        % Button pushed function: View2DButton
+        function View2DButtonPushed(app, event)
+            % Switch to 2D view
+            view(app.UIAxes, 2);
+            axis(app.UIAxes, 'equal');
+            grid(app.UIAxes, 'on');
+            updateStatus(app, 'Switched to 2D view');
+        end
+
+        % Button pushed function: GenerateReportButton
+        function GenerateReportButtonPushed(app, event)
+            % Generate a simulation report
+            if isempty(app.Simulator)
+                uialert(app.UIFigure, 'No simulation data available', 'Error');
+                return;
+            end
+            
+            try
+                updateStatus(app, 'Generating report...');
+                
+                % Create a simple report with simulation statistics
+                report = sprintf('RoadGenius AI Simulation Report\n');
+                report = [report, sprintf('Location: %s\n', app.LocationDropDown.Value)];
+                report = [report, sprintf('Number of vehicles: %d\n', length(app.Simulator.vehicles))];
+                report = [report, sprintf('Average speed: %.2f km/h\n', app.Simulator._calculate_average_speed())];
+                
+                % Display the report in a dialog
+                uialert(app.UIFigure, report, 'Simulation Report');
+                
+                updateStatus(app, 'Report generated');
+            catch ME
+                uialert(app.UIFigure, ME.message, 'Report Generation Error');
+                updateStatus(app, 'Error generating report');
+            end
+        end
+
+        % Button pushed function: ExportDataButton
+        function ExportDataButtonPushed(app, event)
+            % Export simulation data
+            if isempty(app.Simulator)
+                uialert(app.UIFigure, 'No simulation data to export', 'Error');
+                return;
+            end
+            
+            try
+                updateStatus(app, 'Exporting data...');
+                
+                % Prompt user for save location
+                [filename, pathname] = uiputfile('*.mat', 'Save Simulation Data', 'simulation_data.mat');
+                
+                if filename ~= 0
+                    % Save the simulation data
+                    % Note: In a real implementation, you would save the relevant data
+                    % from the Python simulator to a MATLAB-compatible format
+                    save(fullfile(pathname, filename), 'app');
+                    updateStatus(app, 'Data exported successfully');
+                end
+            catch ME
+                uialert(app.UIFigure, ME.message, 'Export Error');
+                updateStatus(app, 'Error exporting data');
+            end
+        end
+
+        % Button pushed function: ZoomInButton
+        function ZoomInButtonPushed(app, event)
+            % Zoom in on the visualization
+            zoom(app.UIAxes, 1.5);
+        end
+
+        % Button pushed function: ZoomOutButton
+        function ZoomOutButtonPushed(app, event)
+            % Zoom out on the visualization
+            zoom(app.UIAxes, 0.67);
+        end
+
+        % Update the simulation visualization
+        function updateSimulation(app)
+            try
+                % Update the simulation state
+                if ~isempty(app.Simulator)
+                    % Update the simulation by one time step
+                    app.Simulator.update();
+                    
+                    % Update the visualization
+                    updateVisualization(app);
+                    
+                    % Update the progress bar
+                    app.ProgressBar.Value = mod(app.ProgressBar.Value + 1, 100);
+                end
+            catch ME
+                % Handle any errors
+                stop(app.SimulationTimer);
+                app.IsSimulationRunning = false;
+                uialert(app.UIFigure, ME.message, 'Simulation Error');
+                updateStatus(app, 'Error in simulation update');
+            end
+        end
+
+        % Update the visualization
+        function updateVisualization(app)
+            % Clear the current axes
+            cla(app.UIAxes);
+            
+            % Draw roads
+            roads = app.Simulator.road_network.graph.edges();
+            for i = 1:length(roads)
+                u = roads{i}(1);
+                v = roads{i}(2);
+                u_pos = app.Simulator.road_network.graph.nodes{u}{'pos'};
+                v_pos = app.Simulator.road_network.graph.nodes{v}{'pos'};
+                
+                line(app.UIAxes, [u_pos{1}, v_pos{1}], [u_pos{2}, v_pos{2}], 'Color', 'k', 'LineWidth', 2);
+            end
+            
+            % Draw intersections
+            nodes = app.Simulator.road_network.graph.nodes();
+            for i = 1:length(nodes)
+                node_id = nodes{i};
+                pos = app.Simulator.road_network.graph.nodes{node_id}{'pos'};
+                
+                % Draw intersection
+                scatter(app.UIAxes, pos{1}, pos{2}, 50, 'k', 'filled');
+                
+                % Draw traffic lights if present
+                if isfield(app.Simulator.road_network.traffic_lights, node_id)
+                    light = app.Simulator.road_network.traffic_lights{node_id};
+                    light_color = 'r';
+                    if light.current_state == 2  % GREEN
+                        light_color = 'g';
+                    elseif light.current_state == 3  % YELLOW
+                        light_color = 'y';
+                    end
+                    
+                    scatter(app.UIAxes, pos{1}, pos{2}, 100, light_color, 'o', 'LineWidth', 2);
+                end
+            end
+            
+            % Draw vehicles
+            vehicles = app.Simulator.vehicles;
+            for i = 1:length(vehicles)
+                vehicle = vehicles{i};
+                pos = vehicle.position;
+                
+                % Define vehicle colors based on type
+                switch vehicle.vehicle_type
+                    case 1  % CAR
+                        color = 'b';
+                    case 2  % MOTORCYCLE
+                        color = 'g';
+                    case 3  % BUS
+                        color = 'r';
+                    case 4  % TRUCK
+                        color = 'm';
+                    case 5  % AUTO_RICKSHAW
+                        color = 'c';
+                    case 6  % BICYCLE
+                        color = 'y';
+                    case 7  % PEDESTRIAN
+                        color = 'k';
+                    otherwise
+                        color = 'k';
+                end
+                
+                % Draw vehicle
+                scatter(app.UIAxes, pos{1}, pos{2}, 30, color, 'filled');
+            end
+            
+            % Update the plot
+            axis(app.UIAxes, 'equal');
+            grid(app.UIAxes, 'on');
+            xlabel(app.UIAxes, 'X Position (m)');
+            ylabel(app.UIAxes, 'Y Position (m)');
+            title(app.UIAxes, sprintf('Traffic Simulation - %s', app.LocationDropDown.Value));
+            
+            drawnow;
+        end
+
+        % Initialize the UI components
+        function initializeUI(app)
+            % Set up the main figure
+            app.UIFigure.Position = [100 100 1200 800];
+            app.UIFigure.Name = 'RoadGenius AI - Smart Traffic Management System';
+            
+            % Create the tab group
+            app.TabGroup = uitabgroup(app.UIFigure);
+            app.TabGroup.Position = [10 60 1180 700];
+            
+            % Create the Simulation tab
+            app.SimulationTab = uitab(app.TabGroup, 'Title', 'Simulation');
+            
+            % Create the Visualization tab
+            app.VisualizationTab = uitab(app.TabGroup, 'Title', 'Visualization');
+            
+            % Create the Analysis tab
+            app.AnalysisTab = uitab(app.TabGroup, 'Title', 'Analysis');
+            
+            % Set up the Simulation panel
+            app.SimulationPanel = uipanel(app.SimulationTab);
+            app.SimulationPanel.Position = [10 10 1160 650];
+            app.SimulationPanel.Title = 'Simulation Controls';
+            
+            % Add simulation controls
+            app.StartSimulationButton = uibutton(app.SimulationPanel, 'push');
+            app.StartSimulationButton.Position = [20 580 100 30];
+            app.StartSimulationButton.Text = 'Start';
+            app.StartSimulationButton.ButtonPushedFcn = createCallbackFcn(app, @StartSimulationButtonPushed, true);
+            
+            app.PauseSimulationButton = uibutton(app.SimulationPanel, 'push');
+            app.PauseSimulationButton.Position = [140 580 100 30];
+            app.PauseSimulationButton.Text = 'Pause';
+            app.PauseSimulationButton.Enable = 'off';
+            app.PauseSimulationButton.ButtonPushedFcn = createCallbackFcn(app, @PauseSimulationButtonPushed, true);
+            
+            app.StopSimulationButton = uibutton(app.SimulationPanel, 'push');
+            app.StopSimulationButton.Position = [260 580 100 30];
+            app.StopSimulationButton.Text = 'Stop';
+            app.StopSimulationButton.Enable = 'off';
+            app.StopSimulationButton.ButtonPushedFcn = createCallbackFcn(app, @StopSimulationButtonPushed, true);
+            
+            % Add location selection
+            app.LocationLabel = uilabel(app.SimulationPanel);
+            app.LocationLabel.Position = [20 530 100 22];
+            app.LocationLabel.Text = 'Location:';
+            
+            app.LocationDropDown = uidropdown(app.SimulationPanel);
+            app.LocationDropDown.Position = [20 500 200 22];
+            app.LocationDropDown.Items = {'Bangalore', 'Delhi', 'Mumbai', 'Chennai', 'Kolkata', 'Hyderabad'};
+            app.LocationDropDown.Value = 'Bangalore';
+            
+            % Set up the Visualization panel
+            app.VisualizationPanel = uipanel(app.VisualizationTab);
+            app.VisualizationPanel.Position = [10 10 1160 650];
+            app.VisualizationPanel.Title = 'Visualization';
+            
+            % Create the visualization axes
+            app.UIAxes = uiaxes(app.VisualizationPanel);
+            app.UIAxes.Position = [10 50 1140 580];
+            axis(app.UIAxes, 'equal');
+            grid(app.UIAxes, 'on');
+            
+            % Add visualization controls
+            app.View3DButton = uibutton(app.VisualizationPanel, 'push');
+            app.View3DButton.Position = [20 10 80 30];
+            app.View3DButton.Text = '3D View';
+            app.View3DButton.ButtonPushedFcn = createCallbackFcn(app, @View3DButtonPushed, true);
+            
+            app.View2DButton = uibutton(app.VisualizationPanel, 'push');
+            app.View2DButton.Position = [110 10 80 30];
+            app.View2DButton.Text = '2D View';
+            app.View2DButton.ButtonPushedFcn = createCallbackFcn(app, @View2DButtonPushed, true);
+            
+            app.ZoomInButton = uibutton(app.VisualizationPanel, 'push');
+            app.ZoomInButton.Position = [200 10 80 30];
+            app.ZoomInButton.Text = 'Zoom In';
+            app.ZoomInButton.ButtonPushedFcn = createCallbackFcn(app, @ZoomInButtonPushed, true);
+            
+            app.ZoomOutButton = uibutton(app.VisualizationPanel, 'push');
+            app.ZoomOutButton.Position = [290 10 80 30];
+            app.ZoomOutButton.Text = 'Zoom Out';
+            app.ZoomOutButton.ButtonPushedFcn = createCallbackFcn(app, @ZoomOutButtonPushed, true);
+            
+            % Set up the Analysis panel
+            app.AnalysisPanel = uipanel(app.AnalysisTab);
+            app.AnalysisPanel.Position = [10 10 1160 650];
+            app.AnalysisPanel.Title = 'Analysis';
+            
+            % Add analysis components
+            app.PerformanceMetrics = uitable(app.AnalysisPanel);
+            app.PerformanceMetrics.Position = [20 100 1120 500];
+            app.PerformanceMetrics.ColumnName = {'Metric', 'Value'};
+            app.PerformanceMetrics.RowName = {};
+            app.PerformanceMetrics.ColumnEditable = [false false];
+            app.PerformanceMetrics.Data = {'Number of Vehicles', 0; 'Average Speed', '0 km/h'; 'Total Distance', '0 m'};
+            
+            app.GenerateReportButton = uibutton(app.AnalysisPanel, 'push');
+            app.GenerateReportButton.Position = [20 50 120 30];
+            app.GenerateReportButton.Text = 'Generate Report';
+            app.GenerateReportButton.ButtonPushedFcn = createCallbackFcn(app, @GenerateReportButtonPushed, true);
+            
+            app.ExportDataButton = uibutton(app.AnalysisPanel, 'push');
+            app.ExportDataButton.Position = [160 50 100 30];
+            app.ExportDataButton.Text = 'Export Data';
+            app.ExportDataButton.ButtonPushedFcn = createCallbackFcn(app, @ExportDataButtonPushed, true);
+            
+            % Set up the status bar
+            app.StatusBar = uilabel(app.UIFigure, 'Text', 'Ready');
+            app.StatusBar.Position = [10 10 1000 20];
+            app.StatusBar.HorizontalAlignment = 'left';
+            
+            app.ProgressBar = uigauge(app.UIFigure, 'linear');
+            app.ProgressBar.Position = [1020 10 170 20];
+            app.ProgressBar.Value = 0;
+        end
+
+        % Update the status bar
+        function updateStatus(app, message)
+            app.StatusBar.Text = message;
+            drawnow;
+        end
+    end
+
+    % App initialization and construction
+    methods (Access = private)
+
+        % Create UIFigure and components
+        function createComponents(app)
+            % Create UIFigure
+            app.UIFigure = uifigure('Visible', 'off');
+            app.UIFigure.Position = [100 100 1200 800];
+            app.UIFigure.Name = 'RoadGenius AI - Smart Traffic Management System';
+            
+            % Call the initialization function
+            startupFcn(app);
+            
+            % Show the figure after all components are created
+            app.UIFigure.Visible = 'on';
+        end
+    end
+
+    % App creation and deletion
+    methods (Access = public)
+
+        % Construct app
+        function app = RoadGeniusAI_App
+            % Create and configure components
+            createComponents(app);
+
+            % Register the app with App Designer
+            registerApp(app, app.UIFigure);
+
+            if nargout == 0
+                clear app
+            end
+        end
+
+        % Code that executes before app deletion
+        function delete(app)
+            % Delete UIFigure when app is deleted
+            delete(app.UIFigure);
+            
+            % Clean up the timer
+            if isvalid(app.SimulationTimer)
+                stop(app.SimulationTimer);
+                delete(app.SimulationTimer);
+            end
+        end
+    end
+end
