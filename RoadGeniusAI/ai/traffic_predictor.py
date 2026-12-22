@@ -5,6 +5,7 @@ This module contains machine learning models for traffic flow prediction,
 route optimization, and traffic light control optimization.
 """
 
+import networkx as nx
 import numpy as np
 import pandas as pd
 import torch
