@@ -5,6 +5,7 @@ This module contains the main simulation logic for the traffic simulation,
 including vehicle movement, traffic rules, and simulation state management.
 """
 
+import logging
 import time
 import numpy as np
 from typing import Dict, List, Optional, Tuple
@@ -16,6 +17,9 @@ import random
 
 from ..utils import Timer
 from ..config.settings import VehicleType, VEHICLE_CONFIGS, SimulationConfig, CityConfig
+
+logger = logging.getLogger(__name__)
+
 
 class TrafficLight:
     """Represents a traffic light at an intersection."""
